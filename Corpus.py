@@ -1,5 +1,6 @@
 # Corpus.py
 import pandas as pd
+import re
 from datetime import datetime
 from Author import Author
 from Document import Document, HackerNewsDocument, ArxivDocument, DocumentFactory
