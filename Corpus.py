@@ -91,5 +91,34 @@ class Corpus:
 
             doc = Document(titre, auteur, date, url, texte)
             self.add_doc(doc)
+
+    # TD 6
+    def _get_texte_global(self):
+    # Construit la chaîne une seule fois au premier appel
+        if self._texte_global is None:
+            self._texte_global = " ".join(
+                str(doc.texte) for doc in self.id2doc.values() if getattr(doc, "texte", None) is not None
+            )
+        return self._texte_global
+
+    def search(self, motcle):
+        var = " ".join(doc.texte for doc in self.id2doc.values())
+        resultats = []
+        for m in re.finditer(motcle, var, re.IGNORECASE):
+            resultats.append(m.group())
+        return resultats
+
+    def concorde(self, motcle, taille=30):
+        var = " ".join(doc.texte for doc in self.id2doc.values())
+        tab = []
+        for m in re.finditer(motcle, var, re.IGNORECASE):
+            gauche = var[max(0, m.start() - taille) : m.start()]
+            droite = var[m.end() : m.end() + taille]
+            tab.append({
+                "contexte gauche": gauche,
+                "motif trouvé": m.group(),
+                "contexte droit": droite,
+            })
+        return pd.DataFrame(tab)
         
         
