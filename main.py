@@ -138,3 +138,12 @@ doc_usine = DocumentFactory.creer(
 )
 print(doc_usine)
 print("Type renvoyé par getType() :", doc_usine.getType())
+
+# --- Tests des statistiques et concordances (Partie 1 & Partie 2) ---
+
+print("\n--- Concordancier ---")
+df_conc = corpus.concorde(theme, taille=35)
+print(df_conc.head(10).to_string(index=False))
+
+print("\n--- Statistiques du corpus ---")
+corpus.stats(n=15)
