@@ -8,6 +8,7 @@ import xmltodict
 from datetime import datetime
 from Document import Document, HackerNewsDocument, ArxivDocument, DocumentFactory
 from Corpus import Corpus
+from SearchEngine import SearchEngine
 
 theme = "climate"
 fichier_csv = "corpus.csv"
@@ -147,3 +148,12 @@ print(df_conc.head(10).to_string(index=False))
 
 print("\n--- Statistiques du corpus ---")
 corpus.stats(n=15)
+
+moteur = SearchEngine(corpus)
+print("\nTaille du vocabulaire :", len(moteur.vocab))
+print("Dimensions de mat_TF :", moteur.mat_TF.shape)
+print("Dimensions de mat_TFxIDF :", moteur.mat_TFxIDF.shape)
+
+requete = input("\nEntrez des mots-clés de recherche : ")
+resultats = moteur.search(requete, nb_docs=5)
+print(resultats.to_string(index=False))
