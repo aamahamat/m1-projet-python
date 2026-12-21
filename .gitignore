@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 *.csv
 !corpus.csv
+!discours_US.csv
+.ipynb_checkpoints/

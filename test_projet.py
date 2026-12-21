@@ -1,10 +1,11 @@
-# test_projet.py : suite de tests unitaires et d'intégration (TD 4 à TD 7)
+# test_projet.py : suite de tests unitaires et d'intégration (TD 4 à TD 8)
 import contextlib
 import io
 import os
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
+import pandas as pd
 from scipy import sparse
 
 from Author import Author
@@ -309,7 +310,7 @@ class TestSearchEngine(unittest.TestCase):
         self.assertGreater(float(res_climate.iloc[0]["score"]), float(res_climate.iloc[1]["score"]))
 
     def test_recherche_vide_ou_inconnue(self):
-        colonnes_attendues = ["rang", "doc_id", "titre", "auteur", "score", "extrait"]
+        colonnes_attendues = ["rang", "doc_id", "titre", "auteur", "date", "score", "extrait"]
         res_inconnu = self.moteur.search("dinosaure quantique", nb_docs=5)
         self.assertTrue(res_inconnu.empty)
         self.assertEqual(list(res_inconnu.columns), colonnes_attendues)
@@ -317,9 +318,38 @@ class TestSearchEngine(unittest.TestCase):
         res_vide = self.moteur.search("", nb_docs=5)
         self.assertTrue(res_vide.empty)
 
+    def test_recherche_avec_filtres_auteur_et_date(self):
+        # "warming" est dans doc 0 (alice, 2024-01-01) et doc 1 (bob, 2024-02-01)
+        res_bob = self.moteur.search("warming", nb_docs=5, auteur="bob")
+        self.assertEqual(len(res_bob), 1)
+        self.assertEqual(res_bob.iloc[0]["auteur"], "bob")
+
+        res_tous = self.moteur.search("warming", nb_docs=5, auteur="Tous")
+        self.assertEqual(len(res_tous), 2)
+
+        res_apres_fev = self.moteur.search("warming", nb_docs=5, date_debut=date(2024, 1, 15))
+        self.assertEqual(len(res_apres_fev), 1)
+        self.assertEqual(res_apres_fev.iloc[0]["date"], "2024-02-01")
+
+        res_avant_fev = self.moteur.search("warming", nb_docs=5, date_fin=date(2024, 1, 15))
+        self.assertEqual(len(res_avant_fev), 1)
+        self.assertEqual(res_avant_fev.iloc[0]["date"], "2024-01-01")
+
+        res_hors_plage = self.moteur.search("warming", nb_docs=5, date_debut=date(2025, 1, 1))
+        self.assertTrue(res_hors_plage.empty)
+
 
 class TestIntegrationCorpusCSV(unittest.TestCase):
-    """Test d'intégration sur le vrai fichier corpus.csv du projet."""
+    """Tests d'intégration sur les fichiers de données réels du projet."""
+
+    def test_discours_us_csv_present(self):
+        chemin_us = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discours_US.csv")
+        if not os.path.exists(chemin_us):
+            self.skipTest("discours_US.csv absent")
+
+        df = pd.read_csv(chemin_us, sep="\t")
+        self.assertEqual(len(df), 164)
+        self.assertEqual(set(df["speaker"].unique()), {"CLINTON", "TRUMP"})
 
     def test_corpus_csv_reel(self):
         chemin_csv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus.csv")

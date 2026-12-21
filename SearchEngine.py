@@ -1,9 +1,22 @@
 import re
 from collections import Counter
+from datetime import date, datetime
 import numpy as np
 import pandas as pd
 from scipy import sparse
+from tqdm.auto import tqdm
 from Corpus import nettoyer_texte
+
+
+def _normaliser_date(valeur):
+    """Convertit une date (datetime, date ou str YYYY-MM-DD) en objet datetime.date."""
+    if valeur is None or valeur == "":
+        return None
+    if isinstance(valeur, datetime):
+        return valeur.date()
+    if isinstance(valeur, date):
+        return valeur
+    return datetime.strptime(str(valeur)[:10], "%Y-%m-%d").date()
 
 
 class SearchEngine:
@@ -64,10 +77,14 @@ class SearchEngine:
             self._norms_tfidf = np.zeros(self.ndoc, dtype=np.float64)
             return
 
-        # Construction de la matrice creuse TF via LIL puis conversion en CSR
+        # Construction de la matrice creuse TF avec compteur de progression tqdm (TD 8 - 2.3)
         mat_tf_lil = sparse.lil_matrix((self.ndoc, n_mots), dtype=np.float64)
 
-        for i, tokens in enumerate(tokens_par_doc):
+        for i, tokens in tqdm(
+            enumerate(tokens_par_doc),
+            total=self.ndoc,
+            desc="Construction mat_TF",
+        ):
             comptage = Counter(tokens)
             for mot, tf in comptage.items():
                 j = self.vocab[mot]["id"]
@@ -108,12 +125,13 @@ class SearchEngine:
         vec_csr = vec.tocsr()
         return vec_csr.multiply(self._idf).tocsr()
 
-    def search(self, requete, nb_docs=5):
+    def search(self, requete, nb_docs=5, auteur=None, date_debut=None, date_fin=None):
         """
         Recherche les documents les plus pertinents pour `requete`
-        (similarité cosinus sur mat_TFxIDF) et retourne un DataFrame pandas.
+        (similarité cosinus sur mat_TFxIDF) avec filtres optionnels sur
+        l'auteur et la date, et retourne un DataFrame pandas.
         """
-        colonnes = ["rang", "doc_id", "titre", "auteur", "score", "extrait"]
+        colonnes = ["rang", "doc_id", "titre", "auteur", "date", "score", "extrait"]
         if self.ndoc == 0 or len(self.index_to_mot) == 0 or nb_docs <= 0:
             return pd.DataFrame(columns=colonnes)
 
@@ -133,10 +151,33 @@ class SearchEngine:
             where=denom > 0,
         )
 
-        # Tri décroissant des documents pertinents (score > 0)
+        # Filtrage des documents pertinents (score > 0) et des filtres optionnels (TD 8 - 3.7)
         indices_pertinents = np.where(scores > 0)[0]
         if len(indices_pertinents) == 0:
             return pd.DataFrame(columns=colonnes)
+
+        filtre_auteur = auteur if auteur not in (None, "", "Tous") else None
+        d_debut = _normaliser_date(date_debut)
+        d_fin = _normaliser_date(date_fin)
+
+        if filtre_auteur is not None or d_debut is not None or d_fin is not None:
+            indices_filtres = []
+            for idx_pos in indices_pertinents:
+                doc = self.docs[idx_pos]
+                if filtre_auteur is not None and getattr(doc, "auteur", None) != filtre_auteur:
+                    continue
+                if d_debut is not None or d_fin is not None:
+                    doc_date = _normaliser_date(getattr(doc, "date", None))
+                    if doc_date is None:
+                        continue
+                    if d_debut is not None and doc_date < d_debut:
+                        continue
+                    if d_fin is not None and doc_date > d_fin:
+                        continue
+                indices_filtres.append(idx_pos)
+            indices_pertinents = np.array(indices_filtres, dtype=int)
+            if len(indices_pertinents) == 0:
+                return pd.DataFrame(columns=colonnes)
 
         ordre = np.argsort(-scores[indices_pertinents], kind="mergesort")
         indices_tries = indices_pertinents[ordre][:nb_docs]
@@ -146,11 +187,14 @@ class SearchEngine:
             doc = self.docs[idx_pos]
             texte_brut = re.sub(r"\s+", " ", str(getattr(doc, "texte", ""))).strip()
             extrait = texte_brut[:140] + ("..." if len(texte_brut) > 140 else "")
+            doc_date = _normaliser_date(getattr(doc, "date", None))
+            date_str = doc_date.strftime("%Y-%m-%d") if doc_date is not None else ""
             lignes.append({
                 "rang": rang,
                 "doc_id": self.doc_ids[idx_pos],
                 "titre": getattr(doc, "titre", ""),
                 "auteur": getattr(doc, "auteur", ""),
+                "date": date_str,
                 "score": round(float(scores[idx_pos]), 4),
                 "extrait": extrait,
             })
