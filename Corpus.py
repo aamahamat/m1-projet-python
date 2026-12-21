@@ -92,13 +92,22 @@ class Corpus:
                 if isinstance(doc.date, datetime)
                 else str(doc.date)
             )
+            nbr_commentaires = (
+                doc.get_nbr_commentaires() if isinstance(doc, HackerNewsDocument) else 0
+            )
+            coauteurs = (
+                "; ".join(doc.get_coauteurs()) if isinstance(doc, ArxivDocument) else ""
+            )
             lignes.append({
                 "id": id_doc,
+                "type": doc.getType(),
                 "titre": doc.titre,
                 "auteur": doc.auteur,
                 "date": date_str,
                 "url": doc.url,
                 "texte": doc.texte,
+                "nbr_commentaires": nbr_commentaires,
+                "coauteurs": coauteurs,
             })
         df = pd.DataFrame(lignes)
         df.to_csv(nom_fichier, sep="\t", index=False)
@@ -120,7 +129,35 @@ class Corpus:
             url = str(row["url"]) if pd.notna(row["url"]) else ""
             texte = str(row["texte"]) if pd.notna(row["texte"]) else ""
 
-            doc = Document(titre, auteur, date, url, texte)
+            source = (
+                str(row["type"]).strip()
+                if "type" in df.columns and pd.notna(row["type"])
+                else "Document"
+            )
+            nbr_commentaires = (
+                int(row["nbr_commentaires"])
+                if "nbr_commentaires" in df.columns and pd.notna(row["nbr_commentaires"])
+                else 0
+            )
+            if (
+                "coauteurs" in df.columns
+                and pd.notna(row["coauteurs"])
+                and str(row["coauteurs"]).strip()
+            ):
+                coauteurs = [c.strip() for c in str(row["coauteurs"]).split(";") if c.strip()]
+            else:
+                coauteurs = []
+
+            doc = DocumentFactory.creer(
+                source,
+                titre,
+                auteur,
+                date,
+                url,
+                texte,
+                nb_commentaires=nbr_commentaires,
+                co_auteurs=coauteurs,
+            )
             self.add_doc(doc)
 
     # TD 6 - Recherche et concordance
@@ -133,11 +170,19 @@ class Corpus:
             )
         return self._texte_global
 
-    def search(self, motcle):
+    def search(self, motcle, taille=30):
+        if not motcle:
+            return []
         var = self._get_texte_global()
-        return [m.group() for m in re.finditer(motcle, var, re.IGNORECASE)]
+        return [
+            var[max(0, m.start() - taille) : m.end() + taille]
+            for m in re.finditer(motcle, var, re.IGNORECASE)
+        ]
 
     def concorde(self, motcle, taille=30):
+        colonnes = ["contexte gauche", "motif trouvé", "contexte droit"]
+        if not motcle:
+            return pd.DataFrame(columns=colonnes)
         var = self._get_texte_global()
         tab = []
         for m in re.finditer(motcle, var, re.IGNORECASE):
@@ -148,7 +193,7 @@ class Corpus:
                 "motif trouvé": m.group(),
                 "contexte droit": droite,
             })
-        return pd.DataFrame(tab)
+        return pd.DataFrame(tab, columns=colonnes)
 
     # Partie 2 - 2.3, 2.4 et 2.5 : Vocabulaire, DataFrame freq et stats
     def _construire_freq(self):

@@ -12,7 +12,7 @@ class Document:
         self.texte = texte
         self.type = "Document"
 
-    # 1.2 Affichage 
+    # 1.2 Affichage
     def afficher(self):
         print("Titre :", self.titre)
         print("L'auteur :", self.auteur)
@@ -26,13 +26,16 @@ class Document:
     def __str__(self):
         return self.titre
 
-    # 1.3 
 
+# TD 5 : classes filles et patron usine
 class HackerNewsDocument(Document):
-    def __init__(self, titre, auteur, date, url, texte, nbr_commentaires):
+    def __init__(self, titre, auteur, date, url, texte, nbr_commentaires=0):
         super().__init__(titre, auteur, date, url, texte)
         self.nbr_commentaires = nbr_commentaires
         self.type = "Hacker News"
+
+    def getType(self):
+        return self.type
 
     def get_nbr_commentaires(self):
         return self.nbr_commentaires
@@ -43,16 +46,21 @@ class HackerNewsDocument(Document):
         else:
             self.nbr_commentaires = nbr_commentaires
 
-
     def __str__(self):
-        return "[HackerNewsDocument] " + self.titre + self.auteur + str(self.date)  + self.url + self.texte + str(self.nbr_commentaires)
+        return (
+            f"[Hacker News] {self.titre} | Auteur: {self.auteur} | "
+            f"Commentaires: {self.nbr_commentaires} | Date: {self.date} | URL: {self.url}"
+        )
+
 
 class ArxivDocument(Document):
     def __init__(self, titre, auteur, date, url, texte, coauteurs=None):
         super().__init__(titre, auteur, date, url, texte)
-        self.coauteurs = coauteurs  
+        self.coauteurs = list(coauteurs) if coauteurs else []
+        self.type = "Arxiv"
 
-        self.type = "ArxivDocument"
+    def getType(self):
+        return self.type
 
     def get_coauteurs(self):
         return self.coauteurs
@@ -61,17 +69,17 @@ class ArxivDocument(Document):
         if not coauteurs:
             print("Cet article est publié par un seul auteur.")
             self.coauteurs = []
-        else :
-            self.coauteurs = coauteurs
+        else:
+            self.coauteurs = list(coauteurs)
 
     def __str__(self):
-        coauteurs_str = ", ".join(self.coauteurs) if isinstance(self.coauteurs, list) else str(self.coauteurs)
+        coauteurs_str = ", ".join(self.coauteurs) if self.coauteurs else "Aucun"
         return (
-            f"[ArxivDocument] {self.titre} | Auteur: {self.auteur} | "
+            f"[Arxiv] {self.titre} | Auteur: {self.auteur} | "
             f"Co-auteurs: {coauteurs_str} | Date: {self.date} | URL: {self.url}"
         )
 
-        
+
 class DocumentFactory:
     @staticmethod
     def creer(source, titre, auteur, date, url, texte, nb_commentaires=0, co_auteurs=None):

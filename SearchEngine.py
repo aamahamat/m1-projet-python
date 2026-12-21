@@ -13,13 +13,15 @@ class SearchEngine:
         et construit immédiatement vocab, mat_TF et mat_TFxIDF.
         """
         self.corpus = corpus
-        self.docs = list(corpus.id2doc.values())
+        self.doc_ids = list(corpus.id2doc.keys())
+        self.docs = [corpus.id2doc[doc_id] for doc_id in self.doc_ids]
         self.ndoc = len(self.docs)
 
         self.vocab = {}
         self.index_to_mot = []
         self.mat_TF = None
         self.mat_TFxIDF = None
+        self._idf = None
         self._norms_tfidf = None
 
         self._construire_matrices()
@@ -31,7 +33,8 @@ class SearchEngine:
             self.index_to_mot = []
             self.mat_TF = sparse.csr_matrix((0, 0), dtype=np.float64)
             self.mat_TFxIDF = sparse.csr_matrix((0, 0), dtype=np.float64)
-            self._norms_tfidf = np.array([])
+            self._idf = np.array([], dtype=np.float64)
+            self._norms_tfidf = np.array([], dtype=np.float64)
             return
 
         # Tokenisation par document et vocabulaire trié par ordre alphabétique
@@ -57,6 +60,7 @@ class SearchEngine:
         if n_mots == 0:
             self.mat_TF = sparse.csr_matrix((self.ndoc, 0), dtype=np.float64)
             self.mat_TFxIDF = sparse.csr_matrix((self.ndoc, 0), dtype=np.float64)
+            self._idf = np.array([], dtype=np.float64)
             self._norms_tfidf = np.zeros(self.ndoc, dtype=np.float64)
             return
 
@@ -80,8 +84,8 @@ class SearchEngine:
             self.vocab[mot]["nb_docs"] = int(df_par_mot[j])
 
         # 1.4 : Calcul de mat_TFxIDF
-        idf = np.log((1.0 + self.ndoc) / (1.0 + df_par_mot)) + 1.0
-        self.mat_TFxIDF = self.mat_TF.multiply(idf).tocsr()
+        self._idf = np.log((1.0 + self.ndoc) / (1.0 + df_par_mot)) + 1.0
+        self.mat_TFxIDF = self.mat_TF.multiply(self._idf).tocsr()
 
         # Pré-calcul des normes L2 de chaque ligne (document) pour la similarité cosinus
         norms_sq = np.asarray(self.mat_TFxIDF.power(2).sum(axis=1)).ravel()
@@ -102,52 +106,53 @@ class SearchEngine:
                 vec[0, j] = tf
 
         vec_csr = vec.tocsr()
-        df_par_mot = np.array(
-            [self.vocab[mot]["nb_docs"] for mot in self.index_to_mot],
-            dtype=np.float64,
-        )
-        idf = np.log((1.0 + self.ndoc) / (1.0 + df_par_mot)) + 1.0
-        return vec_csr.multiply(idf).tocsr()
+        return vec_csr.multiply(self._idf).tocsr()
 
     def search(self, requete, nb_docs=5):
         """
         Recherche les documents les plus pertinents pour `requete`
         (similarité cosinus sur mat_TFxIDF) et retourne un DataFrame pandas.
         """
-        if self.ndoc == 0 or len(self.index_to_mot) == 0:
-            return pd.DataFrame(columns=["rang", "doc_id", "titre", "auteur", "score", "extrait"])
+        colonnes = ["rang", "doc_id", "titre", "auteur", "score", "extrait"]
+        if self.ndoc == 0 or len(self.index_to_mot) == 0 or nb_docs <= 0:
+            return pd.DataFrame(columns=colonnes)
 
         q_vec = self._vectoriser_requete(requete)
         q_norm = np.sqrt(q_vec.power(2).sum())
 
         if q_norm == 0.0:
-            scores = np.zeros(self.ndoc, dtype=np.float64)
-        else:
-            # Produit scalaire entre la requête (1 x V) et tous les documents (N x V)
-            dots = np.asarray(self.mat_TFxIDF.dot(q_vec.T).T.todense()).ravel()
-            denom = self._norms_tfidf * q_norm
-            scores = np.divide(
-                dots,
-                denom,
-                out=np.zeros_like(dots, dtype=np.float64),
-                where=denom > 0,
-            )
+            return pd.DataFrame(columns=colonnes)
 
-        # Tri décroissant des indices de documents selon le score
-        indices_tries = np.argsort(-scores)[:nb_docs]
+        # Produit scalaire entre la requête (1 x V) et tous les documents (N x V)
+        dots = np.asarray(self.mat_TFxIDF.dot(q_vec.T).T.todense()).ravel()
+        denom = self._norms_tfidf * q_norm
+        scores = np.divide(
+            dots,
+            denom,
+            out=np.zeros_like(dots, dtype=np.float64),
+            where=denom > 0,
+        )
+
+        # Tri décroissant des documents pertinents (score > 0)
+        indices_pertinents = np.where(scores > 0)[0]
+        if len(indices_pertinents) == 0:
+            return pd.DataFrame(columns=colonnes)
+
+        ordre = np.argsort(-scores[indices_pertinents], kind="mergesort")
+        indices_tries = indices_pertinents[ordre][:nb_docs]
 
         lignes = []
-        for rang, idx_doc in enumerate(indices_tries, start=1):
-            doc = self.docs[idx_doc]
+        for rang, idx_pos in enumerate(indices_tries, start=1):
+            doc = self.docs[idx_pos]
             texte_brut = re.sub(r"\s+", " ", str(getattr(doc, "texte", ""))).strip()
             extrait = texte_brut[:140] + ("..." if len(texte_brut) > 140 else "")
             lignes.append({
                 "rang": rang,
-                "doc_id": idx_doc,
+                "doc_id": self.doc_ids[idx_pos],
                 "titre": getattr(doc, "titre", ""),
                 "auteur": getattr(doc, "auteur", ""),
-                "score": round(float(scores[idx_doc]), 4),
+                "score": round(float(scores[idx_pos]), 4),
                 "extrait": extrait,
             })
 
-        return pd.DataFrame(lignes)
+        return pd.DataFrame(lignes, columns=colonnes)
