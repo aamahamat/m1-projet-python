@@ -125,13 +125,13 @@ class SearchEngine:
         vec_csr = vec.tocsr()
         return vec_csr.multiply(self._idf).tocsr()
 
-    def search(self, requete, nb_docs=5, auteur=None, date_debut=None, date_fin=None):
+    def search(self, requete, nb_docs=5, auteur=None, date_debut=None, date_fin=None, source=None):
         """
         Recherche les documents les plus pertinents pour `requete`
         (similarité cosinus sur mat_TFxIDF) avec filtres optionnels sur
-        l'auteur et la date, et retourne un DataFrame pandas.
+        l'auteur, la date et la source, et retourne un DataFrame pandas.
         """
-        colonnes = ["rang", "doc_id", "titre", "auteur", "date", "score", "extrait"]
+        colonnes = ["rang", "doc_id", "source", "titre", "auteur", "date", "score", "extrait"]
         if self.ndoc == 0 or len(self.index_to_mot) == 0 or nb_docs <= 0:
             return pd.DataFrame(columns=colonnes)
 
@@ -151,20 +151,23 @@ class SearchEngine:
             where=denom > 0,
         )
 
-        # Filtrage des documents pertinents (score > 0) et des filtres optionnels (TD 8 - 3.7)
+        # Filtrage des documents pertinents (score > 0) et des filtres optionnels (TD 8 / TD 9)
         indices_pertinents = np.where(scores > 0)[0]
         if len(indices_pertinents) == 0:
             return pd.DataFrame(columns=colonnes)
 
         filtre_auteur = auteur if auteur not in (None, "", "Tous") else None
+        filtre_source = source if source not in (None, "", "Toutes") else None
         d_debut = _normaliser_date(date_debut)
         d_fin = _normaliser_date(date_fin)
 
-        if filtre_auteur is not None or d_debut is not None or d_fin is not None:
+        if filtre_auteur is not None or filtre_source is not None or d_debut is not None or d_fin is not None:
             indices_filtres = []
             for idx_pos in indices_pertinents:
                 doc = self.docs[idx_pos]
                 if filtre_auteur is not None and getattr(doc, "auteur", None) != filtre_auteur:
+                    continue
+                if filtre_source is not None and (doc.getType() if hasattr(doc, "getType") else "Document") != filtre_source:
                     continue
                 if d_debut is not None or d_fin is not None:
                     doc_date = _normaliser_date(getattr(doc, "date", None))
@@ -192,6 +195,7 @@ class SearchEngine:
             lignes.append({
                 "rang": rang,
                 "doc_id": self.doc_ids[idx_pos],
+                "source": doc.getType() if hasattr(doc, "getType") else "Document",
                 "titre": getattr(doc, "titre", ""),
                 "auteur": getattr(doc, "auteur", ""),
                 "date": date_str,

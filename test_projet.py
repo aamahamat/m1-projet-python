@@ -1,4 +1,4 @@
-# test_projet.py : suite de tests unitaires et d'intégration (TD 4 à TD 8)
+# test_projet.py : suite de tests unitaires et d'intégration (TD 4 à TD 9)
 import contextlib
 import io
 import os
@@ -11,6 +11,7 @@ from scipy import sparse
 from Author import Author
 from Document import Document, HackerNewsDocument, ArxivDocument, DocumentFactory
 from Corpus import Corpus, supprimer_balises, nettoyer_texte
+from CorpusComparator import CorpusComparator
 from SearchEngine import SearchEngine
 
 
@@ -310,7 +311,7 @@ class TestSearchEngine(unittest.TestCase):
         self.assertGreater(float(res_climate.iloc[0]["score"]), float(res_climate.iloc[1]["score"]))
 
     def test_recherche_vide_ou_inconnue(self):
-        colonnes_attendues = ["rang", "doc_id", "titre", "auteur", "date", "score", "extrait"]
+        colonnes_attendues = ["rang", "doc_id", "source", "titre", "auteur", "date", "score", "extrait"]
         res_inconnu = self.moteur.search("dinosaure quantique", nb_docs=5)
         self.assertTrue(res_inconnu.empty)
         self.assertEqual(list(res_inconnu.columns), colonnes_attendues)
@@ -318,14 +319,22 @@ class TestSearchEngine(unittest.TestCase):
         res_vide = self.moteur.search("", nb_docs=5)
         self.assertTrue(res_vide.empty)
 
-    def test_recherche_avec_filtres_auteur_et_date(self):
-        # "warming" est dans doc 0 (alice, 2024-01-01) et doc 1 (bob, 2024-02-01)
+    def test_recherche_avec_filtres_auteur_date_et_source(self):
+        # "warming" est dans doc 0 (Hacker News, alice, 2024-01-01) et doc 1 (Arxiv, bob, 2024-02-01)
         res_bob = self.moteur.search("warming", nb_docs=5, auteur="bob")
         self.assertEqual(len(res_bob), 1)
         self.assertEqual(res_bob.iloc[0]["auteur"], "bob")
 
         res_tous = self.moteur.search("warming", nb_docs=5, auteur="Tous")
         self.assertEqual(len(res_tous), 2)
+
+        res_hn = self.moteur.search("warming", nb_docs=5, source="Hacker News")
+        self.assertEqual(len(res_hn), 1)
+        self.assertEqual(res_hn.iloc[0]["source"], "Hacker News")
+
+        res_arx = self.moteur.search("warming", nb_docs=5, source="Arxiv")
+        self.assertEqual(len(res_arx), 1)
+        self.assertEqual(res_arx.iloc[0]["source"], "Arxiv")
 
         res_apres_fev = self.moteur.search("warming", nb_docs=5, date_debut=date(2024, 1, 15))
         self.assertEqual(len(res_apres_fev), 1)
@@ -337,6 +346,76 @@ class TestSearchEngine(unittest.TestCase):
 
         res_hors_plage = self.moteur.search("warming", nb_docs=5, date_debut=date(2025, 1, 1))
         self.assertTrue(res_hors_plage.empty)
+
+
+class TestCorpusComparator(unittest.TestCase):
+    """Tests unitaires de la comparaison de deux corpus (TD 9 - Piste 1)."""
+
+    def setUp(self):
+        self.corpus = Corpus("comp_test")
+        self.corpus.add_doc(
+            DocumentFactory.creer(
+                "Hacker News", "HN 1", "alice", datetime(2022, 5, 1),
+                "http://hn1", "climate nuclear nuclear startup", nb_commentaires=10,
+            )
+        )
+        self.corpus.add_doc(
+            DocumentFactory.creer(
+                "Hacker News", "HN 2", "bob", datetime(2024, 6, 1),
+                "http://hn2", "climate policy exxon", nb_commentaires=4,
+            )
+        )
+        self.corpus.add_doc(
+            DocumentFactory.creer(
+                "Arxiv", "Arxiv 1", "Dr. A", datetime(2021, 3, 1),
+                "http://arx1", "climate model model temperature", co_auteurs=["Dr. B"],
+            )
+        )
+        self.corpus.add_doc(
+            DocumentFactory.creer(
+                "Arxiv", "Arxiv 2", "Dr. C", datetime(2024, 8, 1),
+                "http://arx2", "climate framework model", co_auteurs=[],
+            )
+        )
+        self.comp = CorpusComparator(self.corpus)
+
+    def test_top_communs_et_specifiques(self):
+        # Vocab HN : climate(2), nuclear(2), startup(1), policy(1), exxon(1)
+        # Vocab Arxiv : model(3), climate(2), temperature(1), framework(1)
+        top_hn = self.comp.top_mots("Hacker News", n=2)
+        self.assertEqual(set(top_hn["mot"]), {"climate", "nuclear"})
+
+        top_arx = self.comp.top_mots("Arxiv", n=2)
+        self.assertEqual(list(top_arx["mot"]), ["model", "climate"])
+
+        communs = self.comp.mots_communs("Hacker News", "Arxiv")
+        self.assertEqual(list(communs["mot"]), ["climate"])
+        self.assertEqual(int(communs.iloc[0]["occ_Hacker News"]), 2)
+        self.assertEqual(int(communs.iloc[0]["occ_Arxiv"]), 2)
+
+        spec_hn = self.comp.mots_specifiques("Hacker News", "Arxiv", n=10)
+        self.assertEqual(spec_hn.iloc[0]["mot"], "nuclear")
+        self.assertNotIn("climate", set(spec_hn["mot"]))
+        self.assertNotIn("model", set(spec_hn["mot"]))
+
+        spec_arx = self.comp.mots_specifiques("Arxiv", "Hacker News", n=10)
+        self.assertEqual(spec_arx.iloc[0]["mot"], "model")
+        self.assertEqual(int(spec_arx.iloc[0]["occurrences"]), 3)
+
+    def test_comparer_mots_et_filtre_periode(self):
+        df_cmp = self.comp.comparer_mots("climate nuclear model inconnu", "Hacker News", "Arxiv")
+        statuts = dict(zip(df_cmp["mot"], df_cmp["statut"]))
+        self.assertEqual(statuts["climate"], "Commun")
+        self.assertEqual(statuts["nuclear"], "Spécifique Hacker News")
+        self.assertEqual(statuts["model"], "Spécifique Arxiv")
+        self.assertEqual(statuts["inconnu"], "Absent")
+
+        # Filtre sur 2024 uniquement : seul HN 2 (policy, exxon) et Arxiv 2 (framework, model)
+        comp_2024 = CorpusComparator(self.corpus, annee_debut=2024, annee_fin=2024)
+        self.assertNotIn("nuclear", comp_2024.vocabulaire("Hacker News"))
+        self.assertIn("exxon", comp_2024.vocabulaire("Hacker News"))
+        self.assertNotIn("temperature", comp_2024.vocabulaire("Arxiv"))
+        self.assertIn("framework", comp_2024.vocabulaire("Arxiv"))
 
 
 class TestIntegrationCorpusCSV(unittest.TestCase):
@@ -378,6 +457,14 @@ class TestIntegrationCorpusCSV(unittest.TestCase):
         self.assertTrue((res["score"] > 0).all())
         scores = list(res["score"])
         self.assertEqual(scores, sorted(scores, reverse=True))
+
+        # Intégration TD 9 (Piste 1) sur le vrai corpus.csv
+        comp = CorpusComparator(corpus)
+        self.assertEqual(len(comp.top_mots("Hacker News", n=10)), 10)
+        self.assertEqual(len(comp.top_mots("Arxiv", n=10)), 10)
+        self.assertGreater(len(comp.mots_communs("Hacker News", "Arxiv")), 0)
+        self.assertEqual(len(comp.mots_specifiques("Hacker News", "Arxiv", n=10)), 10)
+        self.assertEqual(len(comp.mots_specifiques("Arxiv", "Hacker News", n=10)), 10)
 
 
 if __name__ == "__main__":
